@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Girasol con imágenes</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0e0e0e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: sans-serif;
+    }
+    canvas { display: block; }
+    .controles {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      margin-top: 14px;
+      color: #aaa;
+      font-size: 13px;
+    }
+    button {
+      padding: 6px 18px;
+      background: transparent;
+      border: 1px solid #444;
+      color: #ccc;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      transition: border-color 0.2s, color 0.2s;
+    }
+    button:hover { border-color: #888; color: #fff; }
+    input[type=range] { width: 110px; accent-color: #EF9F27; }
+
+
+  </style>
+</head>
+<body>
+
+
+<canvas id="c"></canvas>
+
+<div class="controles">
+  <button onclick="reiniciar()">&#9654; Reiniciar</button>
+  <label>Velocidad
+    <input type="range" min="0.5" max="4" step="0.1" value="1" id="vel"
+           oninput="speed=+this.value; document.getElementById('vl').textContent=speed.toFixed(1)+'×'">
+  </label>
+  <span id="vl">1.0×</span>
+</div>
+
+<script>
+// ─── Canvas setup ─────────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+// Canvas más ancho y alto: espacio para texto arriba + flor abajo
+const W = 760, H = 820;
+canvas.width  = W;
+canvas.height = H;
+
+// ─── Constantes de geometría ──────────────────────────────────────────────────
+const CX        = W / 2;      // centro horizontal (380)
+const FLOR_Y    = 430;         // flor más abajo — texto ocupa la zona superior
+const STEM_TOP  = FLOR_Y + 2;
+const STEM_BOT  = 740;
+const N_PETALS  = 16;
+const R_PETAL_A = 14;
+const R_PETAL_B = 34;
+const PETAL_OFF = 48;
+const R_CENTER  = 44;
+
+// ─── Imágenes laterales ───────────────────────────────────────────────────────
+// Tamaño y posición de cada imagen en el canvas
+const IMG_W      = 250;
+const IMG_H      = 250;
+const IMG_Y      = FLOR_Y - IMG_H / 2;      // centradas con la flor
+const IMG_MARGEN = 18;
+const IMG_IZQ_X  = IMG_MARGEN;
+const IMG_DER_X  = W - IMG_MARGEN - IMG_W;
+const IMG_RADIUS = 12;
+
+// ─── Carga automática de imágenes ─────────────────────────────────────────────
+// Cambia estas rutas por las de tus imágenes
+const RUTA_IZQ = 'img/foto1.jpeg';   // ← pon aquí tu ruta
+const RUTA_DER = 'img/foto2.jpeg';     // ← pon aquí tu ruta
+
+let imgIzq = null;
+let imgDer = null;
+let cargadas = 0;
+
+function precargar(ruta, callback) {
+  const img = new Image();
+  img.onload  = () => { cargadas++; callback(img); };
+  img.onerror = () => { cargadas++;                }; // si falla, se omite sin romper
+  img.src = ruta;
+}
+
+precargar(RUTA_IZQ, img => { imgIzq = img; });
+precargar(RUTA_DER, img => { imgDer = img; });
+
+// ─── Estado de la animación ───────────────────────────────────────────────────
+let speed  = 1.0;
+let timers = [];
+
+let state = {
+  stemProg:    0,
+  leaf1:       0,
+  leaf2:       0,
+  petals:      new Array(N_PETALS).fill(0),
+  centerAlpha: 0,
+  seedAlpha:   0,
+  msgAlpha:    0,
+  msgOffsetY:  10,
+  imgAlpha:    0,   // opacidad de las imágenes laterales (aparecen al final)
+};
+
+// ─── Utilidades de interpolación ─────────────────────────────────────────────
+const lerp    = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeIO  = t => t < 0.5 ? 2*t*t : -1 + (4 - 2*t)*t;
+
+function animate(setter, from, to, dur, delay, ease, onDone) {
+  const id = setTimeout(() => {
+    const t0 = performance.now();
+    const tick = now => {
+      const raw = Math.min(1, (now - t0) / dur);
+      setter(lerp(from, to, ease(raw)));
+      if (raw < 1) requestAnimationFrame(tick);
+      else if (onDone) onDone();
+    };
+    requestAnimationFrame(tick);
+  }, delay / speed);
+  timers.push(id);
+}
+
+// ─── Arrancar animaciones ─────────────────────────────────────────────────────
+function arrancarAnimaciones() {
+  animate(v => state.stemProg    = v, 0, 1, 1300,  300, easeOut);
+  animate(v => state.leaf1       = v, 0, 1,  500, 1500, easeOut);
+  animate(v => state.leaf2       = v, 0, 1,  500, 1800, easeOut);
+
+  for (let i = 0; i < N_PETALS; i++) {
+    const idx = i;
+    animate(v => state.petals[idx] = v, 0, 1, 380, 2100 + idx * 55, easeOut);
+  }
+
+  animate(v => state.centerAlpha = v, 0, 1,  400, 3100, easeOut);
+  animate(v => state.seedAlpha   = v, 0, 1,  400, 3280, easeOut);
+  animate(v => state.msgAlpha    = v, 0, 1,  700, 3700, easeIO);
+  animate(v => state.msgOffsetY  = lerp(10, 0, v), 0, 1, 700, 3700, easeIO);
+
+  // Las imágenes aparecen al mismo tiempo que el mensaje
+  animate(v => state.imgAlpha    = v, 0, 1,  900, 3700, easeIO);
+}
+
+function reiniciar() {
+  timers.forEach(clearTimeout);
+  timers = [];
+  Object.assign(state, {
+    stemProg: 0, leaf1: 0, leaf2: 0,
+    petals: new Array(N_PETALS).fill(0),
+    centerAlpha: 0, seedAlpha: 0,
+    msgAlpha: 0, msgOffsetY: 10,
+    imgAlpha: 0,
+  });
+  arrancarAnimaciones();
+}
+
+
+
+// ─── Dibujo de imagen con esquinas redondeadas ────────────────────────────────
+// Canvas no tiene borderRadius nativo; se logra con clipPath + arc
+function drawRoundedImage(img, x, y, w, h, r, alpha) {
+  if (!img || alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Crear máscara de recorte con esquinas redondeadas
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y,     x + w, y + r,     r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x,     y + h, x,     y + h - r, r);
+  ctx.lineTo(x,     y + r);
+  ctx.arcTo(x,     y,     x + r, y,         r);
+  ctx.closePath();
+  ctx.clip();
+
+  // Dibujar imagen ajustada al área (object-fit: cover)
+  const imgAspect    = img.width / img.height;
+  const boxAspect    = w / h;
+  let sx, sy, sw, sh;
+  if (imgAspect > boxAspect) {
+    // Imagen más ancha que el box → recortar lados
+    sh = img.height;
+    sw = img.height * boxAspect;
+    sx = (img.width - sw) / 2;
+    sy = 0;
+  } else {
+    // Imagen más alta → recortar arriba/abajo
+    sw = img.width;
+    sh = img.width / boxAspect;
+    sx = 0;
+    sy = (img.height - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+
+  // Borde sutil
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.4;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y,     x + w, y + r,     r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x,     y + h, x,     y + h - r, r);
+  ctx.lineTo(x,     y + r);
+  ctx.arcTo(x,     y,     x + r, y,         r);
+  ctx.closePath();
+  ctx.strokeStyle = '#EF9F27';
+  ctx.lineWidth   = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Placeholder cuando no hay imagen cargada
+function drawPlaceholder(x, y, w, h, r, alpha, label) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.35;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y,     x + w, y + r,     r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x,     y + h, x,     y + h - r, r);
+  ctx.lineTo(x,     y + r);
+  ctx.arcTo(x,     y,     x + r, y,         r);
+  ctx.closePath();
+  ctx.strokeStyle = '#EF9F27';
+  ctx.lineWidth   = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.5;
+  ctx.font = '12px sans-serif';
+  ctx.fillStyle = '#aaa';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2);
+  ctx.restore();
+}
+
+// ─── Resto de funciones de dibujo ─────────────────────────────────────────────
+function drawBackground() {
+  ctx.fillStyle = '#0e0e0e';
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawMessage() {
+  if (state.msgAlpha <= 0) return;
+
+  // ── Cambia solo esta variable con tu frase ──────────────────────────────────
+  const MENSAJE = 'Cuando te tengo entre mis brazos siento que el mundo entero se achica y solo quedamos tú y yo. Te amo con todo mi cuerpo y alma. Eres lo que yo más amo no solo en el mundo, sino en el universo, eres el amor de mi vida, eres mi adoración y me encanta cada cosa de ti; tus ojos, tu sonrisa, tu vida. Sigamos obsesionados el uno con el otro mi amor, y que eso crezca cada dia mucho mucho más. Te amo <3';
+  // ───────────────────────────────────────────────────────────────────────────
+
+  const PADDING     = 44;               // margen izquierdo y derecho
+  const MAX_ANCHO   = W - PADDING * 2;  // ancho real disponible (~672px)
+  const FONT_SIZE   = 17;
+  const LINE_HEIGHT = 30;
+  const TOP_Y       = 150;              // desde dónde arranca el texto
+
+  ctx.save();
+  ctx.globalAlpha  = state.msgAlpha;
+  ctx.font         = `400 ${FONT_SIZE}px sans-serif`;
+  ctx.fillStyle    = '#f5e9c0';
+  ctx.textAlign    = 'left';
+  ctx.textBaseline = 'top';
+
+  // Partir en líneas que quepan en MAX_ANCHO
+  const palabras = MENSAJE.split(' ');
+  const lineas   = [];
+  let   buf      = '';
+  for (const palabra of palabras) {
+    const prueba = buf ? buf + ' ' + palabra : palabra;
+    if (ctx.measureText(prueba).width > MAX_ANCHO && buf) {
+      lineas.push(buf);
+      buf = palabra;
+    } else {
+      buf = prueba;
+    }
+  }
+  if (buf) lineas.push(buf);
+
+  // Dibujar cada línea
+  lineas.forEach((l, i) => {
+    ctx.fillText(l, PADDING, TOP_Y + state.msgOffsetY + i * LINE_HEIGHT);
+  });
+
+  ctx.restore();
+}
+
+function drawGround() {
+  ctx.save();
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.ellipse(CX, STEM_BOT + 16, 54, 11, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#5a3a10';
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawStem(prog) {
+  if (prog <= 0) return;
+  const yTop = STEM_BOT - (STEM_BOT - STEM_TOP) * prog;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(CX, STEM_BOT);
+  ctx.bezierCurveTo(CX - 12, STEM_BOT - 90, CX + 14, STEM_TOP + 130, CX, yTop);
+  ctx.strokeStyle = '#3B6D11';
+  ctx.lineWidth   = 9;
+  ctx.lineCap     = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawLeaf(alpha, cx, cy, rx, ry, angle) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx * alpha, ry * alpha, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#5a9918';
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPetals() {
+  for (let i = 0; i < N_PETALS; i++) {
+    const p = state.petals[i];
+    if (p <= 0) continue;
+    const angle = (i / N_PETALS) * Math.PI * 2;
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.translate(CX, FLOR_Y);
+    ctx.rotate(angle);
+    ctx.scale(p, p);
+    ctx.beginPath();
+    ctx.ellipse(0, -PETAL_OFF, R_PETAL_A, R_PETAL_B, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#EF9F27';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawCenter() {
+  if (state.centerAlpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = state.centerAlpha;
+  ctx.beginPath();
+  ctx.arc(CX, FLOR_Y, R_CENTER, 0, Math.PI * 2);
+  ctx.fillStyle = '#3a1c02';
+  ctx.fill();
+  ctx.restore();
+
+  if (state.seedAlpha <= 0) return;
+  const seeds = [
+    [ 0,-16,3.8],[13,-10,3.2],[12,  5,3.8],
+    [ 0, 12,3.2],[-12, 5,3.8],[-13,-10,3.2],
+    [ 0, -1,4.2],[11,-23,2.6],[-11,-23,2.6],
+    [20, -1,2.6],[-20,-1, 2.6],[16, 14,2.6],
+    [-16,14,2.6],[ 0, 21,2.6],
+  ];
+  ctx.save();
+  ctx.globalAlpha = state.seedAlpha;
+  seeds.forEach(([dx, dy, r]) => {
+    ctx.beginPath();
+    ctx.arc(CX + dx, FLOR_Y + dy, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#c47a10';
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+// ─── Loop principal ───────────────────────────────────────────────────────────
+function loop() {
+  drawBackground();
+  drawMessage();
+
+  // Imágenes laterales (o placeholders si no hay imagen cargada)
+  const a = state.imgAlpha;
+  if (imgIzq) {
+    drawRoundedImage(imgIzq, IMG_IZQ_X, IMG_Y, IMG_W, IMG_H, IMG_RADIUS, a);
+  } else {
+    drawPlaceholder(IMG_IZQ_X, IMG_Y, IMG_W, IMG_H, IMG_RADIUS, a, 'Imagen izquierda');
+  }
+  if (imgDer) {
+    drawRoundedImage(imgDer, IMG_DER_X, IMG_Y, IMG_W, IMG_H, IMG_RADIUS, a);
+  } else {
+    drawPlaceholder(IMG_DER_X, IMG_Y, IMG_W, IMG_H, IMG_RADIUS, a, 'Imagen derecha');
+  }
+
+  drawGround();
+  drawStem(state.stemProg);
+  drawLeaf(state.leaf1, CX - 34, STEM_BOT - 160, 38, 14, -0.55);
+  drawLeaf(state.leaf2, CX + 36, STEM_BOT - 220, 38, 14,  0.52);
+  drawPetals();
+  drawCenter();
+
+  requestAnimationFrame(loop);
+}
+
+// ─── Arranque: esperar fuentes para que measureText sea exacto ────────────────
+document.fonts.ready.then(() => {
+  loop();
+  arrancarAnimaciones();
+});
+</script>
+</body>
+</html>
